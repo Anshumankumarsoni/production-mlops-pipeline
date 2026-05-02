@@ -1,0 +1,235 @@
+name: MLOps CI/CD Pipeline
+
+on:
+  push:
+    branches: [main, develop]
+  pull_request:
+    branches: [main]
+
+env:
+  PYTHON_VERSION: "3.10"
+  DOCKER_IMAGE: ${{ secrets.DOCKERHUB_USERNAME }}/mlops-api
+  MODEL_DIR: models
+  DATA_DIR: data
+  MLFLOW_TRACKING_URI: mlruns
+  RANDOM_STATE: "42"
+
+jobs:
+  # ── Job 1: Lint & Static Analysis ─────────────────────────────────────────
+  lint:
+    name: Lint & Type Check
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: "pip"
+
+      - name: Install linting tools
+        run: pip install ruff==0.4.4
+
+      - name: Ruff lint
+        run: ruff check src/ main.py --output-format=github
+
+      - name: Ruff format check
+        run: ruff format --check src/ main.py
+
+  # ── Job 2: Unit Tests ──────────────────────────────────────────────────────
+  test:
+    name: Unit Tests
+    runs-on: ubuntu-latest
+    needs: lint
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: "pip"
+
+      - name: Install dependencies
+        run: |
+          pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Create required directories
+        run: mkdir -p models data mlruns reports
+
+      - name: Run tests with coverage
+        run: |
+          pytest tests/ \
+            --tb=short \
+            --maxfail=5 \
+            -q \
+            --junitxml=test-results.xml \
+            --cov=src \
+            --cov-report=xml:coverage.xml \
+            --cov-report=term-missing
+        env:
+          MLFLOW_TRACKING_URI: mlruns
+          MODEL_DIR: models
+          DATA_DIR: data
+
+      - name: Upload test results
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: test-results
+          path: |
+            test-results.xml
+            coverage.xml
+
+  # ── Job 3: Training Pipeline ───────────────────────────────────────────────
+  train:
+    name: Training Pipeline
+    runs-on: ubuntu-latest
+    needs: test
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: "pip"
+
+      - name: Install dependencies
+        run: |
+          pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Create required directories
+        run: mkdir -p models data mlruns reports
+
+      - name: Run training pipeline
+        run: |
+          python main.py \
+            --n-estimators 100 \
+            --no-register
+        env:
+          MLFLOW_TRACKING_URI: mlruns
+          MODEL_DIR: models
+          DATA_DIR: data
+          RANDOM_STATE: "42"
+          LOG_LEVEL: INFO
+
+      - name: Verify model artefact exists
+        run: |
+          ls -lh models/
+          test $(ls models/*.joblib 2>/dev/null | wc -l) -gt 0 \
+            || (echo "ERROR: No model artefact produced" && exit 1)
+
+      - name: Upload model artefact
+        uses: actions/upload-artifact@v4
+        with:
+          name: trained-model
+          path: models/
+          retention-days: 7
+
+      - name: Upload MLflow runs
+        uses: actions/upload-artifact@v4
+        with:
+          name: mlflow-runs
+          path: mlruns/
+          retention-days: 7
+
+  # ── Job 4: Docker Build & Push ─────────────────────────────────────────────
+  docker:
+    name: Docker Build & Push
+    runs-on: ubuntu-latest
+    needs: train
+    if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download trained model
+        uses: actions/download-artifact@v4
+        with:
+          name: trained-model
+          path: models/
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Login to DockerHub
+        uses: docker/login-action@v3
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - name: Extract metadata (tags, labels)
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ${{ env.DOCKER_IMAGE }}
+          tags: |
+            type=sha,prefix=sha-,format=short
+            type=ref,event=branch
+            type=raw,value=latest,enable={{is_default_branch}}
+
+      - name: Build and push Docker image
+        uses: docker/build-push-action@v5
+        with:
+          context: .
+          file: docker/Dockerfile
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+          build-args: |
+            BUILD_DATE=${{ github.event.head_commit.timestamp }}
+            GIT_SHA=${{ github.sha }}
+
+  # ── Job 5: Deploy to Kubernetes (staging) ─────────────────────────────────
+  deploy-staging:
+    name: Deploy to Staging
+    runs-on: ubuntu-latest
+    needs: docker
+    if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+    environment: staging
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: azure/setup-kubectl@v3
+        with:
+          version: "latest"
+
+      - name: Set kubeconfig
+        run: |
+          mkdir -p ~/.kube
+          echo "${{ secrets.KUBE_CONFIG_STAGING }}" | base64 -d > ~/.kube/config
+          chmod 600 ~/.kube/config
+
+      - name: Substitute image tag in deployment
+        run: |
+          IMAGE_TAG=sha-$(echo ${{ github.sha }} | cut -c1-7)
+          sed -i "s|\${DOCKER_IMAGE:-.*}|${{ env.DOCKER_IMAGE }}:${IMAGE_TAG}|g" \
+            k8s/deployment.yaml
+
+      - name: Apply namespace and services
+        run: kubectl apply -f k8s/service.yaml
+
+      - name: Apply deployment
+        run: kubectl apply -f k8s/deployment.yaml
+
+      - name: Apply HPA
+        run: kubectl apply -f k8s/hpa.yaml
+
+      - name: Apply monitoring stack
+        run: kubectl apply -f k8s/monitoring.yaml
+
+      - name: Wait for rollout
+        run: kubectl rollout status deployment/mlops-api -n mlops --timeout=300s
+
+      - name: Smoke test deployed API
+        run: |
+          sleep 10
+          kubectl run smoke-test \
+            --image=curlimages/curl \
+            --restart=Never \
+            --rm -it \
+            -n mlops \
+            -- curl -sf http://mlops-api/health \
+            && echo "Smoke test passed"

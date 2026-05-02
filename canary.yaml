@@ -1,0 +1,208 @@
+# ─────────────────────────────────────────────────────────────────────────────
+# Canary Deployment Strategy
+#
+# stable  deployment (2 replicas) → 90% of traffic
+# canary  deployment (1 replica)  → 10% of traffic
+#
+# Promotion:
+#   1. kubectl apply -f k8s/canary.yaml
+#   2. Monitor metrics for 30 min
+#   3. Promote: update stable image + kubectl delete -f k8s/canary.yaml
+#   4. Rollback: kubectl delete -f k8s/canary.yaml
+# ─────────────────────────────────────────────────────────────────────────────
+
+# ── Canary Deployment ─────────────────────────────────────────────────────────
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: mlops-api-canary
+  namespace: mlops
+  labels:
+    app: mlops-api
+    version: canary
+    component: serving
+  annotations:
+    deployment.kubernetes.io/role: canary
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: mlops-api
+      version: canary
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 1
+      maxUnavailable: 0
+  template:
+    metadata:
+      labels:
+        app: mlops-api
+        version: canary
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "8000"
+        prometheus.io/path: "/metrics"
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        fsGroup: 1000
+      containers:
+        - name: mlops-api
+          image: ${DOCKER_IMAGE:-your-dockerhub-user/mlops-api}:canary
+          imagePullPolicy: Always
+          ports:
+            - name: http
+              containerPort: 8000
+          env:
+            - name: APP_ENV
+              value: "production"
+            - name: MODEL_STRATEGY
+              value: "registry"
+            - name: MODEL_STAGE
+              value: "Staging"        # canary uses Staging model; stable uses Production
+            - name: LOG_LEVEL
+              value: "INFO"
+            - name: CANARY_BUILD
+              value: "true"
+            - name: MLFLOW_TRACKING_URI
+              valueFrom:
+                configMapKeyRef:
+                  name: mlops-config
+                  key: mlflow_tracking_uri
+            - name: MODEL_REGISTRY_NAME
+              valueFrom:
+                configMapKeyRef:
+                  name: mlops-config
+                  key: model_registry_name
+          resources:
+            requests:
+              cpu: "250m"
+              memory: "512Mi"
+            limits:
+              cpu: "1000m"
+              memory: "1Gi"
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: http
+            initialDelaySeconds: 20
+            periodSeconds: 15
+            timeoutSeconds: 5
+            failureThreshold: 3
+          readinessProbe:
+            httpGet:
+              path: /ready
+              port: http
+            initialDelaySeconds: 25
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 3
+          lifecycle:
+            preStop:
+              exec:
+                command: ["/bin/sh", "-c", "sleep 5"]
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: false
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: model-store
+              mountPath: /app/models
+              readOnly: true
+      volumes:
+        - name: model-store
+          persistentVolumeClaim:
+            claimName: model-store-pvc
+      terminationGracePeriodSeconds: 30
+
+---
+# ── Canary Service — selects only version=canary pods ─────────────────────────
+apiVersion: v1
+kind: Service
+metadata:
+  name: mlops-api-canary-svc
+  namespace: mlops
+  labels:
+    app: mlops-api
+    version: canary
+  annotations:
+    prometheus.io/scrape: "true"
+    prometheus.io/port: "8000"
+    prometheus.io/path: "/metrics"
+spec:
+  type: ClusterIP
+  selector:
+    app: mlops-api
+    version: canary
+  ports:
+    - name: http
+      protocol: TCP
+      port: 80
+      targetPort: 8000
+
+---
+# ── Canary Ingress — routes 10% traffic via nginx canary annotations ──────────
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: mlops-api-canary-ingress
+  namespace: mlops
+  annotations:
+    nginx.ingress.kubernetes.io/rewrite-target: /
+    nginx.ingress.kubernetes.io/canary: "true"
+    nginx.ingress.kubernetes.io/canary-weight: "10"
+    # Optional header-based routing for internal testers:
+    # nginx.ingress.kubernetes.io/canary-by-header: "X-Canary"
+    # nginx.ingress.kubernetes.io/canary-by-header-value: "always"
+spec:
+  ingressClassName: nginx
+  rules:
+    - host: mlops-api.example.com
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: mlops-api-canary-svc
+                port:
+                  name: http
+
+---
+# ── Canary HPA — scales independently from stable ─────────────────────────────
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: mlops-api-canary-hpa
+  namespace: mlops
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: mlops-api-canary
+  minReplicas: 1
+  maxReplicas: 3
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target:
+          type: Utilization
+          averageUtilization: 70
+
+---
+# ── Canary analysis thresholds (used by Argo Rollouts / Flagger) ──────────────
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: canary-analysis-config
+  namespace: mlops
+data:
+  success_rate_threshold: "0.99"
+  latency_p95_threshold_ms: "300"
+  error_rate_threshold: "0.01"
+  analysis_window_minutes: "30"
+  canary_weight_steps: "10,25,50,75,100"

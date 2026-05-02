@@ -1,0 +1,377 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"/>
+<meta name="viewport" content="width=device-width,initial-scale=1.0"/>
+<title>MLOps Model Serving — Dashboard</title>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet"/>
+<style>
+*{margin:0;padding:0;box-sizing:border-box}
+:root{
+  --bg:#0a0e1a;--surface:#111827;--card:#161f35;--border:#1e2d4a;
+  --purple:#7c3aed;--blue:#2563eb;--cyan:#06b6d4;--green:#10b981;--red:#ef4444;--orange:#f59e0b;
+  --text:#e2e8f0;--muted:#64748b;--accent:#8b5cf6;
+}
+body{background:var(--bg);color:var(--text);font-family:'Inter',sans-serif;min-height:100vh;overflow-x:hidden}
+
+/* Animated background */
+body::before{content:'';position:fixed;inset:0;background:radial-gradient(ellipse 80% 50% at 20% 20%,rgba(124,58,237,.15),transparent),radial-gradient(ellipse 60% 60% at 80% 80%,rgba(6,182,212,.1),transparent);pointer-events:none;z-index:0}
+
+.wrap{position:relative;z-index:1;max-width:1100px;margin:0 auto;padding:2rem}
+
+/* Header */
+header{text-align:center;padding:3rem 0 2rem}
+header h1{font-size:2.8rem;font-weight:800;background:linear-gradient(135deg,#7c3aed,#06b6d4,#10b981);-webkit-background-clip:text;-webkit-text-fill-color:transparent;background-clip:text;letter-spacing:-1px}
+header p{color:var(--muted);margin-top:.5rem;font-size:1rem}
+.badge{display:inline-flex;align-items:center;gap:.4rem;background:rgba(124,58,237,.2);border:1px solid rgba(124,58,237,.4);border-radius:2rem;padding:.3rem .9rem;font-size:.75rem;color:#a78bfa;margin-top:1rem}
+.dot{width:8px;height:8px;border-radius:50%;background:#10b981;animation:pulse 2s infinite}
+@keyframes pulse{0%,100%{opacity:1;transform:scale(1)}50%{opacity:.5;transform:scale(1.3)}}
+
+/* Status row */
+.status-row{display:grid;grid-template-columns:repeat(3,1fr);gap:1rem;margin:2rem 0}
+.stat-card{background:var(--card);border:1px solid var(--border);border-radius:1rem;padding:1.2rem 1.5rem;transition:transform .2s,box-shadow .2s;cursor:default}
+.stat-card:hover{transform:translateY(-4px);box-shadow:0 12px 40px rgba(0,0,0,.4)}
+.stat-card .label{font-size:.75rem;color:var(--muted);text-transform:uppercase;letter-spacing:.08em;margin-bottom:.4rem}
+.stat-card .value{font-size:1.6rem;font-weight:700}
+.stat-card .sub{font-size:.8rem;color:var(--muted);margin-top:.3rem}
+.green{color:#10b981}.red{color:#ef4444}.cyan{color:#06b6d4}.purple{color:#a78bfa}
+
+/* Section title */
+.section-title{display:flex;align-items:center;gap:.7rem;font-size:1rem;font-weight:600;color:var(--muted);text-transform:uppercase;letter-spacing:.1em;margin:2rem 0 1rem}
+.section-title::after{content:'';flex:1;height:1px;background:var(--border)}
+
+/* Endpoint cards */
+.endpoints{display:flex;flex-direction:column;gap:.75rem}
+.ep{background:var(--card);border:1px solid var(--border);border-radius:1rem;overflow:hidden;transition:border-color .2s}
+.ep:hover{border-color:rgba(124,58,237,.5)}
+.ep-header{display:flex;align-items:center;gap:1rem;padding:1rem 1.5rem;cursor:pointer;user-select:none}
+.method{font-family:'JetBrains Mono',monospace;font-size:.72rem;font-weight:600;padding:.3rem .7rem;border-radius:.4rem;min-width:52px;text-align:center}
+.GET{background:rgba(6,182,212,.15);color:#06b6d4;border:1px solid rgba(6,182,212,.3)}
+.POST{background:rgba(16,185,129,.15);color:#10b981;border:1px solid rgba(16,185,129,.3)}
+.ep-path{font-family:'JetBrains Mono',monospace;font-weight:600;font-size:.9rem}
+.ep-desc{color:var(--muted);font-size:.85rem;flex:1}
+.ep-toggle{color:var(--muted);font-size:.8rem;margin-left:auto;transition:transform .3s}
+.ep.open .ep-toggle{transform:rotate(180deg)}
+
+.ep-body{display:none;padding:0 1.5rem 1.5rem;border-top:1px solid var(--border)}
+.ep.open .ep-body{display:block}
+
+/* Try it panel */
+.try-panel{margin-top:1rem}
+.try-panel label{display:block;font-size:.78rem;color:var(--muted);margin-bottom:.4rem;text-transform:uppercase;letter-spacing:.06em}
+textarea,input[type=text]{width:100%;background:rgba(0,0,0,.3);border:1px solid var(--border);border-radius:.6rem;padding:.75rem 1rem;color:var(--text);font-family:'JetBrains Mono',monospace;font-size:.82rem;resize:vertical;transition:border-color .2s}
+textarea:focus,input[type=text]:focus{outline:none;border-color:var(--accent)}
+.btn{display:inline-flex;align-items:center;gap:.5rem;padding:.6rem 1.4rem;border:none;border-radius:.6rem;font-size:.85rem;font-weight:600;cursor:pointer;transition:all .2s}
+.btn-primary{background:linear-gradient(135deg,var(--purple),var(--blue));color:#fff}
+.btn-primary:hover{opacity:.85;transform:translateY(-1px)}
+.btn-sm{padding:.4rem .9rem;font-size:.78rem}
+.btn-ghost{background:rgba(255,255,255,.06);color:var(--text);border:1px solid var(--border)}
+.btn-ghost:hover{background:rgba(255,255,255,.1)}
+.mt{margin-top:.8rem}
+.response-box{background:rgba(0,0,0,.4);border:1px solid var(--border);border-radius:.7rem;padding:1rem;font-family:'JetBrains Mono',monospace;font-size:.8rem;min-height:60px;max-height:300px;overflow:auto;white-space:pre-wrap;word-break:break-all;transition:border-color .3s}
+.response-box.ok{border-color:rgba(16,185,129,.5);color:#6ee7b7}
+.response-box.err{border-color:rgba(239,68,68,.5);color:#fca5a5}
+.spinner{display:inline-block;width:14px;height:14px;border:2px solid rgba(255,255,255,.3);border-top-color:#fff;border-radius:50%;animation:spin .6s linear infinite}
+@keyframes spin{to{transform:rotate(360deg)}}
+
+/* Metrics */
+.metrics-grid{display:grid;grid-template-columns:repeat(2,1fr);gap:1rem}
+.metric-item{background:rgba(0,0,0,.25);border:1px solid var(--border);border-radius:.7rem;padding:1rem}
+.metric-item .k{font-size:.72rem;color:var(--muted);text-transform:uppercase;letter-spacing:.07em}
+.metric-item .v{font-size:1.1rem;font-weight:700;margin-top:.25rem;font-family:'JetBrains Mono',monospace}
+
+/* Predict shortcut */
+.feature-inputs{display:grid;grid-template-columns:repeat(4,1fr);gap:.5rem;margin-top:.6rem}
+.feature-inputs input{padding:.4rem .6rem;font-size:.75rem}
+
+/* Toast */
+#toast{position:fixed;bottom:2rem;right:2rem;background:var(--card);border:1px solid var(--border);border-radius:.8rem;padding:.8rem 1.2rem;font-size:.85rem;transform:translateY(100px);opacity:0;transition:all .3s;z-index:999}
+#toast.show{transform:translateY(0);opacity:1}
+
+/* Footer */
+footer{text-align:center;padding:3rem 0 1rem;color:var(--muted);font-size:.8rem}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<header>
+  <h1>⚡ MLOps Serving API</h1>
+  <p>Production RandomForest Classifier — Interactive Explorer</p>
+  <div class="badge"><span class="dot"></span> Live on localhost:8001</div>
+</header>
+
+<!-- Status cards -->
+<div class="status-row">
+  <div class="stat-card">
+    <div class="label">API Health</div>
+    <div class="value green" id="health-val">—</div>
+    <div class="sub" id="health-env">checking…</div>
+  </div>
+  <div class="stat-card">
+    <div class="label">Model Status</div>
+    <div class="value" id="ready-val">—</div>
+    <div class="sub" id="ready-strat">strategy: —</div>
+  </div>
+  <div class="stat-card">
+    <div class="label">Uptime</div>
+    <div class="value cyan" id="uptime-val">—</div>
+    <div class="sub">seconds since start</div>
+  </div>
+</div>
+
+<!-- OPS section -->
+<div class="section-title">Ops Endpoints</div>
+<div class="endpoints">
+
+  <!-- /health -->
+  <div class="ep" id="ep-health">
+    <div class="ep-header" onclick="toggleEp('ep-health')">
+      <span class="method GET">GET</span>
+      <span class="ep-path">/health</span>
+      <span class="ep-desc">Liveness probe — always returns 200 while running</span>
+      <span class="ep-toggle">▼</span>
+    </div>
+    <div class="ep-body">
+      <div class="try-panel">
+        <button class="btn btn-primary btn-sm" onclick="callApi('GET','/health','health-res')">▶ Try it out</button>
+        <div class="response-box mt" id="health-res">Hit the button to call /health</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- /ready -->
+  <div class="ep" id="ep-ready">
+    <div class="ep-header" onclick="toggleEp('ep-ready')">
+      <span class="method GET">GET</span>
+      <span class="ep-path">/ready</span>
+      <span class="ep-desc">Readiness probe — 200 only when model is loaded</span>
+      <span class="ep-toggle">▼</span>
+    </div>
+    <div class="ep-body">
+      <div class="try-panel">
+        <button class="btn btn-primary btn-sm" onclick="callApi('GET','/ready','ready-res')">▶ Try it out</button>
+        <div class="response-box mt" id="ready-res">Hit the button to call /ready</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- /metrics -->
+  <div class="ep" id="ep-metrics">
+    <div class="ep-header" onclick="toggleEp('ep-metrics')">
+      <span class="method GET">GET</span>
+      <span class="ep-path">/metrics</span>
+      <span class="ep-desc">Prometheus text-format metrics</span>
+      <span class="ep-toggle">▼</span>
+    </div>
+    <div class="ep-body">
+      <div class="try-panel">
+        <button class="btn btn-primary btn-sm" onclick="callApi('GET','/metrics','metrics-res',null,true)">▶ Fetch Metrics</button>
+        <div class="response-box mt" id="metrics-res">Prometheus metrics will appear here</div>
+      </div>
+      <div class="metrics-grid mt" id="metrics-parsed" style="display:none"></div>
+    </div>
+  </div>
+</div>
+
+<!-- Inference section -->
+<div class="section-title" style="margin-top:2rem">Inference Endpoints</div>
+<div class="endpoints">
+
+  <!-- /predict -->
+  <div class="ep" id="ep-predict">
+    <div class="ep-header" onclick="toggleEp('ep-predict')">
+      <span class="method POST">POST</span>
+      <span class="ep-path">/predict</span>
+      <span class="ep-desc">Batch class-label prediction (1–N records)</span>
+      <span class="ep-toggle">▼</span>
+    </div>
+    <div class="ep-body">
+      <div class="try-panel">
+        <label>Quick Feature Input (20 values, comma-separated)</label>
+        <div style="display:flex;gap:.5rem;align-items:flex-end">
+          <button class="btn btn-ghost btn-sm" onclick="randomFeatures()">🎲 Random</button>
+          <button class="btn btn-ghost btn-sm" onclick="clearFeatures()">✕ Clear</button>
+        </div>
+        <textarea id="predict-input" rows="3" style="margin-top:.5rem">[{"feature_0":0.5,"feature_1":-1.2,"feature_2":0.3,"feature_3":0.8,"feature_4":-0.5,"feature_5":1.1,"feature_6":-0.7,"feature_7":0.2,"feature_8":0.9,"feature_9":-0.3,"feature_10":0.6,"feature_11":-0.8,"feature_12":0.1,"feature_13":0.4,"feature_14":-1.0,"feature_15":0.7,"feature_16":-0.2,"feature_17":0.5,"feature_18":-0.6,"feature_19":0.3}]</textarea>
+        <button class="btn btn-primary mt" onclick="callPredict()">▶ Run Prediction</button>
+        <div class="response-box mt" id="predict-res">Predictions will appear here</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- /predict_proba -->
+  <div class="ep" id="ep-proba">
+    <div class="ep-header" onclick="toggleEp('ep-proba')">
+      <span class="method POST">POST</span>
+      <span class="ep-path">/predict_proba</span>
+      <span class="ep-desc">Per-class probability estimates (n_samples × n_classes)</span>
+      <span class="ep-toggle">▼</span>
+    </div>
+    <div class="ep-body">
+      <div class="try-panel">
+        <label>Request Body (instances array)</label>
+        <textarea id="proba-input" rows="3">[{"feature_0":0.5,"feature_1":-1.2,"feature_2":0.3,"feature_3":0.8,"feature_4":-0.5,"feature_5":1.1,"feature_6":-0.7,"feature_7":0.2,"feature_8":0.9,"feature_9":-0.3,"feature_10":0.6,"feature_11":-0.8,"feature_12":0.1,"feature_13":0.4,"feature_14":-1.0,"feature_15":0.7,"feature_16":-0.2,"feature_17":0.5,"feature_18":-0.6,"feature_19":0.3}]</textarea>
+        <button class="btn btn-primary mt" onclick="callProba()">▶ Get Probabilities</button>
+        <div class="response-box mt" id="proba-res">Class probabilities will appear here</div>
+        <div id="proba-bars" style="margin-top:1rem"></div>
+      </div>
+    </div>
+  </div>
+</div>
+
+</div><!-- /wrap -->
+
+<div id="toast"></div>
+
+<footer>MLOps Model Serving Dashboard · RandomForest Classifier · <a href="/docs" style="color:#7c3aed">Swagger Docs →</a></footer>
+
+<script>
+const BASE = window.location.origin;
+
+// Toggle endpoint
+function toggleEp(id){
+  const el = document.getElementById(id);
+  el.classList.toggle('open');
+}
+
+// Generic API call
+async function callApi(method, path, resId, body, plain){
+  const box = document.getElementById(resId);
+  box.className = 'response-box mt';
+  box.innerHTML = '<span class="spinner"></span> Loading…';
+  try{
+    const opts = {method, headers:{'Content-Type':'application/json'}};
+    if(body) opts.body = JSON.stringify(body);
+    const r = await fetch(BASE+path, opts);
+    const text = await r.text();
+    let display;
+    if(plain){ display = text; }
+    else { try{ display = JSON.stringify(JSON.parse(text),null,2); } catch{ display=text; } }
+    box.textContent = display;
+    box.classList.add(r.ok?'ok':'err');
+    if(path==='/metrics' && r.ok) parseMetrics(text);
+  }catch(e){
+    box.textContent = '❌ '+e.message;
+    box.classList.add('err');
+  }
+}
+
+// Status polling
+async function pollStatus(){
+  try{
+    const h = await fetch(BASE+'/health');
+    const hd = await h.json();
+    document.getElementById('health-val').textContent = hd.status==='ok'?'✓ Healthy':'✗ Down';
+    document.getElementById('health-val').className = 'value '+(hd.status==='ok'?'green':'red');
+    document.getElementById('health-env').textContent = 'env: '+hd.env;
+  }catch(e){ document.getElementById('health-val').textContent='Unreachable'; document.getElementById('health-val').className='value red'; }
+
+  try{
+    const r = await fetch(BASE+'/ready');
+    const rd = await r.json();
+    document.getElementById('ready-val').textContent = rd.ready?'✓ Ready':'✗ Not Ready';
+    document.getElementById('ready-val').className = 'value '+(rd.ready?'green':'red');
+    document.getElementById('ready-strat').textContent = 'strategy: '+rd.strategy;
+  }catch(e){}
+
+  try{
+    const m = await fetch(BASE+'/metrics');
+    const mt = await m.text();
+    const match = mt.match(/process_uptime_seconds\s+([\d.]+)/);
+    if(match) document.getElementById('uptime-val').textContent = parseFloat(match[1]).toFixed(1)+' s';
+  }catch(e){}
+}
+
+// Parse Prometheus metrics into cards
+function parseMetrics(text){
+  const grid = document.getElementById('metrics-parsed');
+  const uptime = text.match(/process_uptime_seconds\s+([\d.]+)/);
+  const reqs = [...text.matchAll(/http_requests_total\{([^}]+)\}\s+(\d+)/g)];
+  let html = '';
+  if(uptime) html += `<div class="metric-item"><div class="k">Uptime</div><div class="v cyan">${parseFloat(uptime[1]).toFixed(2)}s</div></div>`;
+  let total=0; reqs.forEach(m=>total+=parseInt(m[2]));
+  html += `<div class="metric-item"><div class="k">Total Requests</div><div class="v purple">${total}</div></div>`;
+  const errs = text.match(/prediction_errors_total\{[^}]+\}\s+(\d+)/g);
+  html += `<div class="metric-item"><div class="k">Prediction Errors</div><div class="v ${errs?'red':'green'}">${errs?errs.length:0}</div></div>`;
+  grid.innerHTML = html;
+  grid.style.display = 'grid';
+}
+
+// Predict
+async function callPredict(){
+  const box = document.getElementById('predict-res');
+  box.className = 'response-box mt';
+  box.innerHTML = '<span class="spinner"></span> Running inference…';
+  try{
+    const instances = JSON.parse(document.getElementById('predict-input').value);
+    const r = await fetch(BASE+'/predict',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({instances})});
+    const d = await r.json();
+    box.textContent = JSON.stringify(d,null,2);
+    box.classList.add(r.ok?'ok':'err');
+    if(r.ok) showToast('✅ Predicted: '+JSON.stringify(d.predictions));
+  }catch(e){ box.textContent='❌ '+e.message; box.classList.add('err'); }
+}
+
+// Predict proba
+async function callProba(){
+  const box = document.getElementById('proba-res');
+  box.className = 'response-box mt';
+  box.innerHTML = '<span class="spinner"></span> Computing probabilities…';
+  document.getElementById('proba-bars').innerHTML='';
+  try{
+    const instances = JSON.parse(document.getElementById('proba-input').value);
+    const r = await fetch(BASE+'/predict_proba',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({instances})});
+    const d = await r.json();
+    box.textContent = JSON.stringify(d,null,2);
+    box.classList.add(r.ok?'ok':'err');
+    if(r.ok && d.probabilities){
+      let bars='<div style="font-size:.78rem;color:var(--muted);margin-bottom:.5rem;text-transform:uppercase;letter-spacing:.06em">Probability Bars</div>';
+      d.probabilities.forEach((probs,i)=>{
+        bars+=`<div style="margin-bottom:.6rem"><div style="font-size:.75rem;color:var(--muted);margin-bottom:.3rem">Sample ${i+1}</div>`;
+        probs.forEach((p,c)=>{
+          const pct=(p*100).toFixed(1);
+          const col=c===0?'#7c3aed':'#06b6d4';
+          bars+=`<div style="display:flex;align-items:center;gap:.5rem;margin-bottom:.25rem">
+            <span style="font-size:.7rem;min-width:60px;color:var(--muted)">Class ${c}</span>
+            <div style="flex:1;background:rgba(255,255,255,.06);border-radius:4px;height:10px;overflow:hidden">
+              <div style="width:${pct}%;height:100%;background:${col};border-radius:4px;transition:width .6s ease"></div>
+            </div>
+            <span style="font-size:.75rem;min-width:40px;text-align:right;font-family:'JetBrains Mono',monospace">${pct}%</span>
+          </div>`;
+        });
+        bars+='</div>';
+      });
+      document.getElementById('proba-bars').innerHTML=bars;
+    }
+  }catch(e){ box.textContent='❌ '+e.message; box.classList.add('err'); }
+}
+
+// Random features
+function randomFeatures(){
+  const obj={};
+  for(let i=0;i<20;i++) obj[`feature_${i}`]=+(Math.random()*4-2).toFixed(3);
+  document.getElementById('predict-input').value=JSON.stringify([obj],null,2);
+  document.getElementById('proba-input').value=JSON.stringify([obj],null,2);
+  showToast('🎲 Random features generated!');
+}
+function clearFeatures(){
+  document.getElementById('predict-input').value='[{}]';
+  document.getElementById('proba-input').value='[{}]';
+}
+
+// Toast
+function showToast(msg){
+  const t=document.getElementById('toast');
+  t.textContent=msg; t.classList.add('show');
+  setTimeout(()=>t.classList.remove('show'),2500);
+}
+
+// Init
+pollStatus();
+setInterval(pollStatus, 10000);
+// Auto-open first ep
+toggleEp('ep-predict');
+</script>
+</body>
+</html>
